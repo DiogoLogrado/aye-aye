@@ -7,6 +7,9 @@ import { createApp } from './app';
 import { BackupStore } from './backupStore';
 import { appDataDir } from './config';
 import { KeyringConnectionStore } from './connectionStore';
+import type { DesktopHooks } from './desktop';
+import { ExportService } from './exportService';
+import { QueryLibrary } from './queryLibrary';
 import { MongoService } from './mongoService';
 import { createSessionToken, injectToken } from './security';
 import { FileWorkspaceStore } from './workspaceStore';
@@ -27,6 +30,8 @@ export interface StartOptions {
   projectDir?: string;
   /** Where connections metadata and backups live. Defaults to %APPDATA%\aye-aye. */
   dataDir?: string;
+  /** File dialogs and Explorer, from the desktop app. Without them, export and saved queries are unavailable. */
+  desktop?: DesktopHooks;
 }
 
 export interface RunningServer {
@@ -74,7 +79,22 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const backups = new BackupStore(path.join(dataDir, 'backups'));
   const writes = new WriteService((id, db, coll) => mongo.collection(id, db, coll), store, backups);
   const workspace = new FileWorkspaceStore(dataDir);
-  const app = createApp({ port, token, isProd: options.isProd, store, mongo, writes, workspace, verifyUri: MongoService.verify });
+  const exports = options.desktop
+    ? new ExportService((id, db, coll) => mongo.collection(id, db, coll), options.desktop)
+    : undefined;
+  const queries = options.desktop ? new QueryLibrary(dataDir, options.desktop) : undefined;
+  const app = createApp({
+    port,
+    token,
+    isProd: options.isProd,
+    store,
+    mongo,
+    writes,
+    exports,
+    queries,
+    workspace,
+    verifyUri: MongoService.verify,
+  });
 
   const sendHtml = (html: string, res: express.Response) =>
     res.set('Cache-Control', 'no-store').type('html').send(injectToken(html, token));

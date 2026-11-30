@@ -91,8 +91,23 @@ export interface FormattedDocument {
   tree: ViewNode;
   /** Lossless _id for edit/delete requests; absent when the document has no _id. */
   id?: string;
+  /** The _id as plain text for copying: an ObjectId's hex, a string or number as is. */
+  idText?: string;
   /** Content fingerprint; edits are refused if the stored document no longer matches it. */
   version: string;
+}
+
+/**
+ * An _id as the bare value people paste into searches: the hex of an ObjectId, a string or number
+ * as is. Other types (UUID, dates, sub-documents) keep their shell syntax, which has no simpler form.
+ */
+export function plainIdText(id: unknown): string | undefined {
+  if (id === undefined) return undefined;
+  // Checked by _bsontype rather than instanceof, so it works whichever bson copy created the value.
+  if ((id as { _bsontype?: unknown } | null)?._bsontype === 'ObjectId') return (id as BSON.ObjectId).toHexString();
+  if (typeof id === 'string') return id;
+  if (typeof id === 'number' || typeof id === 'bigint') return String(id);
+  return toJSString(id);
 }
 
 export function formatDocument(doc: Document): FormattedDocument {
@@ -103,6 +118,7 @@ export function formatDocument(doc: Document): FormattedDocument {
     summary: [id, label].filter(Boolean).join('  ·  '),
     tree: toViewNode(doc),
     id: doc._id === undefined ? undefined : encodeId(doc._id),
+    idText: plainIdText(doc._id),
     version: documentVersion(doc),
   };
 }

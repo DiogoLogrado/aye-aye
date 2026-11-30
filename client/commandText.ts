@@ -17,6 +17,19 @@ export const isFindCommand = (text: string) => FIND_COMMAND.test(text);
 /** A write command: the Run button turns into Execute (the server still previews and asks to confirm). */
 export const isWriteCommand = (text: string) => WRITE_COMMAND.test(text);
 
+/** Same shapes as COLLECTION_PREFIX, capturing the name: getCollection("…") (2), ["…"] (4) or .name (5). */
+const COMMAND_COLLECTION = new RegExp(
+  String.raw`^\s*db\s*(?:\.\s*getCollection\s*\(\s*(["'])((?:\\.|(?!\1).)*)\1\s*\)|\[\s*(["'])((?:\\.|(?!\3).)*)\3\s*\]|\.\s*([A-Za-z_][\w-]*))\s*\.\s*[A-Za-z]\w*\s*\(`,
+  's',
+);
+
+/** The collection a command is for, e.g. "users" for db.users.find(…); null when it isn't a db.… command. */
+export function commandCollection(text: string): string | null {
+  const match = COMMAND_COLLECTION.exec(text);
+  if (!match) return null;
+  return (match[2] ?? match[4] ?? match[5] ?? '').replace(/\\(.)/g, '$1');
+}
+
 /** A bare filter like { name: "x" } typed into Raw. */
 export const isBareFilter = (text: string) => text.trim().startsWith('{');
 

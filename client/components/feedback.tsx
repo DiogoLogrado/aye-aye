@@ -248,3 +248,17 @@ export function useCopy(resetMs = 1500): [boolean, (text: string) => void] {
 
   return [copied, copy];
 }
+
+/** Copies text and confirms with a notification, for actions with no button to flash (e.g. menu items). */
+export function useCopyWithNotice(): (text: string, notice: string) => void {
+  const notify = useToast();
+  return useCallback(
+    (text: string, notice: string) => {
+      navigator.clipboard.writeText(text).then(
+        () => notify({ kind: 'success', message: notice }),
+        () => notify({ kind: 'error', message: 'Could not copy to the clipboard.' }),
+      );
+    },
+    [notify],
+  );
+}

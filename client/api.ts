@@ -1,7 +1,24 @@
+import type { ExportFormat, ExportResult } from '../shared/export';
 import type { ViewNode } from '../shared/viewNode';
 import type { Workspace } from '../shared/workspace';
 
-export type { ViewNode };
+export type { ExportFormat, ExportResult, ViewNode };
+
+/** What an export reads: the Builder's filter and sort, or a Raw find command. */
+export type ExportQuery = { filter: string; sort: { field: string; direction: 1 | -1 } } | { command: string };
+
+/** The page shown (a find with that skip and limit), or every matching document. */
+export type ExportScope = { kind: 'page'; skip: number; limit: number } | { kind: 'all' };
+
+/** A saved query file: its command, and the database it was saved from when the file says. */
+export interface SavedQuery {
+  name: string;
+  path: string;
+  db?: string;
+  command: string;
+}
+
+export type OpenQueryResult = { kind: 'cancelled' } | { kind: 'opened'; query: SavedQuery };
 
 export interface ConnectionInfo {
   id: string;
@@ -55,6 +72,8 @@ export interface FormattedDocument {
   tree: ViewNode;
   /** Lossless _id for edit/delete; absent when the document has no _id. */
   id?: string;
+  /** The _id as plain text for copying: an ObjectId's hex, a string or number as is. */
+  idText?: string;
   /** Content fingerprint; the server refuses edits if the document changed since. */
   version: string;
 }
@@ -163,6 +182,21 @@ export const api = {
       ...(confirmToken ? { confirmToken } : {}),
     }),
   undo: (backupId: string) => request<{ summary: string }>('POST', `/backups/${seg(backupId)}/undo`),
+
+  /** Asks where to save (native dialog), then writes the file. Resolves when it's done or cancelled. */
+  exportDocuments: (t: Target, body: { jobId: string; query: ExportQuery; scope: ExportScope; format: ExportFormat }) =>
+    request<ExportResult>('POST', `${collectionPath(t.connectionId, t.db, t.collection)}/export`, body),
+  cancelExport: (jobId: string) => request<{ cancelled: boolean }>('POST', `/exports/${seg(jobId)}/cancel`),
+  showExportedFile: (jobId: string) => request<void>('POST', `/exports/${seg(jobId)}/show`),
+
+  recentQueries: () => request<{ items: { name: string; path: string }[] }>('GET', '/queries/recent'),
+  /** Asks where to save (native dialog, starting in the queries folder). */
+  saveQuery: (body: { db: string; collection: string; command: string }) =>
+    request<{ kind: 'cancelled' } | { kind: 'saved'; name: string }>('POST', '/queries/save', body),
+  /** Asks which file to open (native dialog, starting in the queries folder). */
+  openQuery: () => request<OpenQueryResult>('POST', '/queries/open'),
+  openRecentQuery: (path: string) => request<OpenQueryResult>('POST', '/queries/open-recent', { path }),
+  openQueriesFolder: () => request<void>('POST', '/queries/open-folder'),
 
   getWorkspace: () => request<{ workspace: Workspace | null }>('GET', '/workspace'),
   saveWorkspace: (workspace: Workspace, keepalive = false) => request<void>('PUT', '/workspace', workspace, { keepalive }),

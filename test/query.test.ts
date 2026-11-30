@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { BSON, ObjectId } from 'mongodb';
 import { UserFacingError } from '../server/errors';
-import { buildSort, collectFields, formatDocument, parseUserFilter } from '../server/query';
+import { buildSort, collectFields, formatDocument, parseUserFilter, plainIdText } from '../server/query';
 
 describe('parseUserFilter', () => {
   it('returns an empty filter for blank input', () => {
@@ -54,6 +54,26 @@ describe('formatDocument', () => {
     assert.match(formatted.text, /ObjectId\('64b7f0c2a1d3e4f5a6b7c8d9'\)/);
     assert.match(formatted.text, /ISODate\('2024-01-01T00:00:00.000Z'\)/);
     assert.equal(formatted.summary, "ObjectId('64b7f0c2a1d3e4f5a6b7c8d9')  ·  Ada");
+    assert.equal(formatted.idText, '64b7f0c2a1d3e4f5a6b7c8d9');
+  });
+
+  it('has no _id text for a document without _id', () => {
+    const formatted = formatDocument({ name: 'Ada' });
+    assert.equal(formatted.idText, undefined);
+    assert.equal(formatted.summary, 'Ada');
+  });
+});
+
+describe('plainIdText', () => {
+  it('gives the bare value of ObjectIds, strings and numbers', () => {
+    assert.equal(plainIdText(new ObjectId('64b7f0c2a1d3e4f5a6b7c8d9')), '64b7f0c2a1d3e4f5a6b7c8d9');
+    assert.equal(plainIdText('order-42'), 'order-42');
+    assert.equal(plainIdText(42), '42');
+  });
+
+  it('keeps shell syntax for types without a simpler form', () => {
+    assert.match(plainIdText({ shop: 'a', n: 1 }) ?? '', /shop: 'a'.*n: 1/s);
+    assert.match(plainIdText(new Date('2024-01-01T00:00:00Z')) ?? '', /^ISODate\('2024-01-01T00:00:00.000Z'\)$/);
   });
 });
 

@@ -17,6 +17,7 @@ import {
 // The server and the updater are imported lazily (see "lifecycle"): loading mongodb, express and
 // electron-updater takes seconds on a cold start, and the window should appear before that.
 import { appDataDir } from '../server/config';
+import type { DesktopHooks, FileDialogOptions } from '../server/desktop';
 import type { RunningServer } from '../server/start';
 import { appShortcut, type AppShortcut } from './shortcuts';
 import type { Updater } from './updater';
@@ -180,6 +181,52 @@ function openFolder(folder: string): void {
   fs.mkdirSync(folder, { recursive: true });
   void shell.openPath(folder);
 }
+
+// ---------------------------------------------------------------- file dialogs (for the server)
+
+/** Last folder picked per kind of file this session, so the next export starts there. */
+const lastFolders = new Map<string, string>();
+const folderKey = (options: FileDialogOptions) => options.filters.flatMap((f) => f.extensions).join(',');
+
+/**
+ * What the server may do on the computer: native dialogs (modal to the window) and Explorer.
+ * Paths always come from a dialog the user answered.
+ */
+const desktopHooks: DesktopHooks = {
+  async chooseSaveFile(options) {
+    const win = mainWindow;
+    if (!win || win.isDestroyed()) return null;
+    const dir = options.defaultDir ?? lastFolders.get(folderKey(options)) ?? app.getPath('downloads');
+    const result = await dialog.showSaveDialog(win, {
+      title: options.title,
+      defaultPath: path.join(dir, options.fileName),
+      filters: options.filters,
+    });
+    if (result.canceled || !result.filePath) return null;
+    if (!options.defaultDir) lastFolders.set(folderKey(options), path.dirname(result.filePath));
+    return result.filePath;
+  },
+  async chooseOpenFile(options) {
+    const win = mainWindow;
+    if (!win || win.isDestroyed()) return null;
+    const dir = options.defaultDir ?? lastFolders.get(folderKey(options)) ?? app.getPath('downloads');
+    if (options.defaultDir) fs.mkdirSync(options.defaultDir, { recursive: true });
+    const result = await dialog.showOpenDialog(win, {
+      title: options.title,
+      defaultPath: dir,
+      filters: options.filters,
+      properties: ['openFile'],
+    });
+    const file = result.canceled ? undefined : result.filePaths[0];
+    return file ?? null;
+  },
+  async openFolder(folder) {
+    openFolder(folder);
+  },
+  showInFolder(file) {
+    shell.showItemInFolder(file);
+  },
+};
 
 /** Top-level menus the custom title bar can open (ids in buildMenu). */
 const MENU_IDS = new Set(['file', 'edit', 'view', 'help']);
@@ -400,7 +447,8 @@ async function runSmokeTest(win: BrowserWindow, splashOk: boolean): Promise<void
     result.desktopBridge &&
     result.bridgeExposesOnlyOpenMenu &&
     result.nodeHidden &&
-    result.titleBar === 4 &&
+    // File, Edit, View, Help (native) and Queries (in the page).
+    result.titleBar === 5 &&
     result.logo &&
     result.favicon === 200 &&
     result.splashReplaced &&
@@ -438,6 +486,7 @@ if (!app.requestSingleInstanceLock()) {
         isProd: true,
         clientDir: clientDir(),
         dataDir,
+        desktop: desktopHooks,
       });
       // Closed while starting: nothing left to show, the app is already quitting.
       if (win.isDestroyed()) return;

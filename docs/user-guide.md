@@ -34,14 +34,32 @@ Click a collection to open it in a tab, newest documents first.
 - **Builder:** add a row per condition: field, operator, value. Choose *and* / *or* between rows. The query that will run is shown below, syntax-colored.
 - **Raw:** the full shell command, for example
   `db.getCollection("users").find({ "address.city": "Paris" }).sort({ _id: -1 }).limit(20)`.
-  `.sort()`, `.limit()`, `.skip()` and `.projection()` are supported, with paging. Switching from Builder to Raw carries the current query over.
-- **Count:** the document count of a whole collection is an instant estimate. The exact count of a filtered query runs when you click **Count**.
+  `.sort()`, `.limit()`, `.skip()` and `.projection()` are supported, with paging. Switching from Builder to Raw carries the current query over.- **Count:** the document count of a whole collection is an instant estimate. The exact count of a filtered query runs when you click **Count**.
+- **Right-click a document** to edit, copy, copy its `_id` (just the id, e.g. `65a1b2c3d4e5f60718293a4b`, ready to paste into a filter) or delete it.
 
 ### Tabs are kept
 
 Your open tabs and their queries (Builder filters, Raw text, sort and limit) are saved as you work, and come back the next time you open the app. Closing never asks you to save anything. Restored tabs show their query but don't run it: nothing connects to a database until you click **Run**. Tabs of a connection you've removed aren't restored.
 
 **Ctrl+Shift+T** (**File ▸ Reopen closed tab**) brings back the last tab you closed, with its query.
+
+### Saved queries
+
+**Save query** next to **Run** (or **Queries ▸ Save query…** in the title bar) saves the tab's query to a file. The Save dialog starts in the queries folder of the data folder. A query file is plain text: a comment with the database name, then the command.
+
+The **Queries** menu lists the last 5 queries you saved or opened. **Open…** starts in the queries folder, and you can pick a query file from anywhere, including a `.js` script from another tool (a `use <database>` line is understood). **Open queries folder** shows the folder in Explorer, for example to copy it to a new computer.
+
+A query opens in a new tab, in Raw mode, on the connection of the tab you're in (or the only connection there is), and waits for **Run**.
+
+## Exporting
+
+**Export** above the results saves documents to a file:
+
+- **What:** the current page, or every document matching the tab's query (up to 50,000; narrow the filter for more).
+- **JSON:** *MongoDB Shell / Studio 3T* style keeps types (`ObjectId('…')`, `ISODate('…')`); *mongoexport* style is Extended JSON (`{ "$oid": "…" }`). Either one array, or one document per line.
+- **CSV:** pick the columns (nested fields as `address.city`), the delimiter, whether the first row has the field names, and how empty values are written. Arrays and sub-documents are written as JSON. Files open in Excel with accents intact.
+
+A Save dialog asks where to put the file. A cancelled or failed export leaves no partial file behind.
 
 ## Editing data
 
@@ -62,6 +80,7 @@ Never allowed: `drop`, `dropDatabase`, `renameCollection`, `deleteMany({})`, `$o
 | Edit | Undo, redo, cut, copy, paste, select all |
 | View | Reload (`Ctrl+R`), zoom in / out / reset (`Ctrl +`, `Ctrl -`, `Ctrl 0`, numpad too), full screen (`F11`) |
 | Help | Check for updates, version information |
+| Queries | Recent queries, save the current query, open a query file, open the queries folder |
 
 Running the app a second time focuses the window that's already open. The window remembers its size and position.
 

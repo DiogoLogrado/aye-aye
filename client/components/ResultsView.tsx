@@ -6,6 +6,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Copy,
+  Download,
   Hash,
   Pencil,
   Plus,
@@ -16,8 +17,9 @@ import { useState } from 'react';
 import { api, errorMessage, type CommandResponse, type FindResult, type FormattedDocument, type Target } from '../api';
 import { AddDocumentDialog } from './AddDocumentDialog';
 import { Caret } from './Caret';
+import { ContextMenu, menuPosition, type MenuPosition } from './ContextMenu';
 import { EditDocumentDialog } from './EditDocumentDialog';
-import { useConfirm, useCopy, useToast, useUndoAction } from './feedback';
+import { useConfirm, useCopy, useCopyWithNotice, useToast, useUndoAction } from './feedback';
 import { JsonNode } from './JsonTree';
 
 export type CommandResult = Extract<CommandResponse, { kind: 'documents' | 'value' }>;
@@ -35,6 +37,8 @@ interface Props {
   onClearCommandResult: () => void;
   total: TotalCount;
   onCount: () => void;
+  /** Opens the export dialog for the current query. */
+  onExport: () => void;
 }
 
 /** Total for the current query: unknown until counted (automatic and instant only without a filter). */
@@ -58,7 +62,9 @@ interface CardProps {
 function DocumentCard({ doc, index, mode, target, onChanged }: CardProps) {
   const [open, setOpen] = useState(mode !== 'collapse');
   const [editing, setEditing] = useState(false);
+  const [menu, setMenu] = useState<MenuPosition | null>(null);
   const [copied, copy] = useCopy();
+  const copyWithNotice = useCopyWithNotice();
   const confirm = useConfirm();
   const notify = useToast();
   const undoAction = useUndoAction(onChanged);
@@ -93,7 +99,13 @@ function DocumentCard({ doc, index, mode, target, onChanged }: CardProps) {
   };
 
   return (
-    <div className="doc">
+    <div
+      className={`doc ${menu ? 'menu-open' : ''}`}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenu(menuPosition(e));
+      }}
+    >
       <div className="doc-header">
         <button className="j-toggle" aria-expanded={open} aria-label={open ? 'Collapse document' : 'Expand document'} onClick={() => setOpen((o) => !o)}>
           <Caret open={open} />
@@ -142,6 +154,43 @@ function DocumentCard({ doc, index, mode, target, onChanged }: CardProps) {
           <JsonNode node={doc.tree} isLast expandAll={mode === 'expand'} />
         </div>
       )}
+      {menu && (
+        <ContextMenu
+          position={menu}
+          label={`Document ${index}`}
+          onClose={() => setMenu(null)}
+          items={[
+            {
+              label: 'Edit document',
+              icon: <Pencil />,
+              disabled: !editable,
+              title: editable ? undefined : noIdReason,
+              onSelect: () => setEditing(true),
+            },
+            {
+              label: 'Copy document',
+              icon: <Copy />,
+              onSelect: () => copyWithNotice(doc.text, 'Document copied.'),
+            },
+            {
+              label: 'Copy _id',
+              icon: <Copy />,
+              disabled: doc.idText === undefined,
+              title: doc.idText === undefined ? 'This document has no _id.' : undefined,
+              onSelect: () => doc.idText !== undefined && copyWithNotice(doc.idText, `Copied ${doc.idText}`),
+            },
+            {
+              label: 'Delete document',
+              icon: <Trash2 />,
+              danger: true,
+              separatorBefore: true,
+              disabled: !editable,
+              title: editable ? undefined : noIdReason,
+              onSelect: () => void remove(),
+            },
+          ]}
+        />
+      )}
       {editing && (
         <EditDocumentDialog
           doc={doc}
@@ -159,7 +208,7 @@ function DocumentCard({ doc, index, mode, target, onChanged }: CardProps) {
 
 export function ResultsView(props: Props) {
   const { target, result, commandResult, skip, loading, error, total } = props;
-  const { onPrev, onNext, onRefresh, onClearCommandResult, onCount } = props;
+  const { onPrev, onNext, onRefresh, onClearCommandResult, onCount, onExport } = props;
   // Bumping the generation remounts the cards so expand/collapse all overrides manual toggles.
   const [expand, setExpand] = useState<{ mode: ExpandMode; generation: number }>({ mode: 'default', generation: 0 });
   const [adding, setAdding] = useState(false);
@@ -221,6 +270,14 @@ export function ResultsView(props: Props) {
               </button>
             )}
             {result && !loading && <span className="results-time">{result.durationMs} ms</span>}
+            <button
+              className="btn"
+              onClick={onExport}
+              disabled={!result || loading || count === 0}
+              title="Save this page, or every matching document, as JSON or CSV"
+            >
+              <Download /> Export
+            </button>
             <button
               className="btn"
               onClick={() => setAdding(true)}

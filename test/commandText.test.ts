@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildFindCommand, isBareFilter, isFindCommand, isWriteCommand } from '../client/commandText';
+import { buildFindCommand, commandCollection, isBareFilter, isFindCommand, isWriteCommand } from '../client/commandText';
 import { parseCommand, toFindQuery } from '../server/command';
 
 describe('buildFindCommand', () => {
@@ -45,5 +45,24 @@ describe('command detection', () => {
   it('recognizes bare filters', () => {
     assert.ok(isBareFilter('  { name: "x" }'));
     assert.ok(!isBareFilter('db.users.find({})'));
+  });
+});
+
+describe('commandCollection', () => {
+  it('reads the collection of every command shape, like the server does', () => {
+    const commands = [
+      'db.users.find({})',
+      'db.getCollection("order items").aggregate([])',
+      "db['my-coll'].updateMany({ a: 1 }, { $set: { b: 2 } })",
+      '  db . getCollection( "we\\"ird" )\n  .find()',
+    ];
+    for (const text of commands) assert.equal(commandCollection(text), parseCommand(text).collection, text);
+    assert.equal(commandCollection('db.getCollection("order items").find()'), 'order items');
+  });
+
+  it('returns null for text that is not a db.… command', () => {
+    assert.equal(commandCollection('{ name: "Ada" }'), null);
+    assert.equal(commandCollection('use shop'), null);
+    assert.equal(commandCollection('db.users'), null);
   });
 });

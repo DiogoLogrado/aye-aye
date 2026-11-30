@@ -1,4 +1,6 @@
+import type { SavedQuery } from '../api';
 import { Logo } from './Logo';
+import { QueriesMenu } from './QueriesMenu';
 
 type MenuName = 'file' | 'edit' | 'view' | 'help';
 
@@ -22,12 +24,18 @@ const MENUS: { id: MenuName; label: string }[] = [
   { id: 'help', label: 'Help' },
 ];
 
+interface Props {
+  bridge: DesktopBridge;
+  onSaveQuery: () => void;
+  onQueryOpened: (query: SavedQuery) => void;
+}
+
 /**
- * Desktop app title bar: logo, name and the menus, with left padding so nothing sits in a
- * rounded screen corner. Windows draws min/max/close on the right (titleBarOverlay).
+ * Desktop app title bar: logo, name, the native menus and the Queries menu, with left padding so
+ * nothing sits in a rounded screen corner. Windows draws min/max/close on the right (titleBarOverlay).
  * The bar itself drags the window; the buttons don't.
  */
-export function TitleBar({ bridge }: { bridge: DesktopBridge }) {
+export function TitleBar({ bridge, onSaveQuery, onQueryOpened }: Props) {
   return (
     <header className="titlebar">
       <Logo className="titlebar-logo" />
@@ -44,6 +52,7 @@ export function TitleBar({ bridge }: { bridge: DesktopBridge }) {
             {menu.label}
           </button>
         ))}
+        <QueriesMenu onSave={onSaveQuery} onOpened={onQueryOpened} />
       </nav>
     </header>
   );

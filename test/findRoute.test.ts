@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
-import { createApp, type MongoReader, type Writer } from '../server/app';
+import { createApp, type Exporter, type MongoReader, type Writer } from '../server/app';
+import type { ExportQuery } from '../server/exportService';
 import type { FindParams } from '../server/mongoService';
 import { TOKEN_HEADER } from '../server/security';
 import { MemoryStore } from './helpers';
@@ -31,12 +32,21 @@ describe('find route with a Raw command', () => {
     disconnect: async () => undefined,
   };
   const writes = {} as Writer;
+  let lastExport: ExportQuery | undefined;
+  const exports: Exporter = {
+    run: async (_jobId, _target, query) => {
+      lastExport = query;
+      return { kind: 'cancelled' };
+    },
+    cancel: () => false,
+    showInFolder: () => undefined,
+  };
 
   before(async () => {
     let app: ReturnType<typeof createApp> | undefined;
     server = http.createServer((req, res) => {
       const port = (server.address() as AddressInfo).port;
-      app ??= createApp({ port, token: TOKEN, isProd: true, store: new MemoryStore(), mongo, writes, verifyUri: async () => {}, log: () => {} });
+      app ??= createApp({ port, token: TOKEN, isProd: true, store: new MemoryStore(), mongo, writes, exports, verifyUri: async () => {}, log: () => {} });
       app(req, res);
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -85,5 +95,40 @@ describe('find route with a Raw command', () => {
     const res = await post('find', { filter: '{ a: 1 }', sort: { field: 'createdAt', direction: -1 }, limit: 50, skip: 0 });
     assert.equal(res.status, 200);
     assert.deepEqual(lastFind, { filter: { a: 1 }, sort: { createdAt: -1, _id: -1 }, limit: 50, skip: 0 });
+  });
+
+  it('exports the page shown or every match, from the Raw command or the Builder', async () => {
+    const jobId = '0b9f3c62-41a8-4a3e-9d55-3c1e8f0d2a11';
+    const json = { kind: 'json', style: 'shell', layout: 'array' };
+    const command = 'db.users.find({ a: 1 }).sort({ b: 1 }).skip(10).limit(5)';
+    let res = await post('export', { jobId, query: { command }, scope: { kind: 'page', skip: 5, limit: 5 }, format: json });
+    assert.equal(res.status, 200);
+    assert.deepEqual(lastExport, { filter: { a: 1 }, sort: { b: 1 }, projection: undefined, skip: 15, limit: 5 });
+
+    res = await post('export', { jobId, query: { command }, scope: { kind: 'all' }, format: json });
+    assert.deepEqual(lastExport, { filter: { a: 1 }, sort: { b: 1 }, projection: undefined, skip: 0 });
+
+    const builder = { filter: '{ a: 1 }', sort: { field: '_id', direction: -1 } };
+    await post('export', { jobId, query: builder, scope: { kind: 'page', skip: 20, limit: 20 }, format: json });
+    assert.deepEqual(lastExport, { filter: { a: 1 }, sort: { _id: -1 }, skip: 20, limit: 20 });
+  });
+
+  it('refuses exports of other collections and CSV without fields', async () => {
+    const jobId = '0b9f3c62-41a8-4a3e-9d55-3c1e8f0d2a12';
+    const other = await post('export', {
+      jobId,
+      query: { command: 'db.orders.find({})' },
+      scope: { kind: 'all' },
+      format: { kind: 'json', style: 'shell', layout: 'array' },
+    });
+    assert.equal(other.status, 400);
+    const noFields = await post('export', {
+      jobId,
+      query: { command: 'db.users.find({})' },
+      scope: { kind: 'all' },
+      format: { kind: 'csv', fields: [], delimiter: ',', header: true, nullAs: 'empty' },
+    });
+    assert.equal(noFields.status, 400);
+    assert.match((await noFields.json()).error, /at least one field/);
   });
 });

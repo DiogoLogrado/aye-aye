@@ -1,13 +1,15 @@
 import { Table2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { api, errorMessage, type ConnectionInfo } from './api';
+import { api, errorMessage, type ConnectionInfo, type SavedQuery } from './api';
+import { commandCollection } from './commandText';
 import { CollectionTab } from './components/CollectionTab';
+import { useToast } from './components/feedback';
 import { Resizer } from './components/Resizer';
 import { Sidebar } from './components/Sidebar';
 import { TabErrorBoundary } from './components/TabErrorBoundary';
 import { TitleBar, desktopBridge } from './components/TitleBar';
 import { usePersistentNumber } from './usePersistentNumber';
-import { buildWorkspace, createWorkspaceSaver, restoreWorkspace, type TabState } from './workspace';
+import { buildWorkspace, createWorkspaceSaver, defaultTabState, restoreWorkspace, type TabState } from './workspace';
 
 /** How many closed tabs Ctrl+Shift+T can bring back. */
 const MAX_CLOSED_TABS = 20;
@@ -26,9 +28,14 @@ export interface TabInfo {
   instance: number;
   /** The query to start from (restored or reopened tabs). */
   initial?: TabState;
-  /** Restored or reopened: nothing runs until the user clicks Run. */
+  /** Restored, reopened or opened from a saved query: nothing runs until the user clicks Run. */
   deferred?: boolean;
+  /** Shown while nothing has run yet, instead of the "restored from your last session" text. */
+  notice?: string;
 }
+
+/** A tab to open, before it gets its key and instance number. */
+export type NewTab = Omit<TabInfo, 'key' | 'instance'>;
 
 interface ClosedTab {
   connectionId: string;
@@ -77,6 +84,8 @@ export function App() {
   const activeKeyRef = useRef(activeKey);
   /** Latest query of every open tab, as reported by the tabs. */
   const tabStates = useRef(new Map<string, TabState>());
+  /** The full command each tab would run (Raw text, or the Builder's query as a command), for Save query. */
+  const tabCommands = useRef(new Map<string, string>());
   const closedTabs = useRef<ClosedTab[]>([]);
   const connectionsRef = useRef<ConnectionInfo[]>([]);
   connectionsRef.current = connections.data ?? connectionsRef.current;
@@ -95,8 +104,9 @@ export function App() {
   }, [tabs, activeKey, saver]);
 
   const onTabStateChange = useCallback(
-    (key: string, state: TabState) => {
+    (key: string, state: TabState, command: string) => {
       tabStates.current.set(key, state);
+      tabCommands.current.set(key, command);
       saver.schedule();
     },
     [saver],
@@ -153,25 +163,23 @@ export function App() {
       });
   }, [connections.data, saver]);
 
-  // Every click opens a new tab, so the same collection can be inspected with different queries side by side.
+  // Every open adds a new tab, so the same collection can be inspected with different queries side by side.
+  const openTab = useCallback((tab: NewTab) => {
+    const key = newTabKey(tab.connectionId, tab.db, tab.collection);
+    setTabs((current) => [...current, { ...tab, key, instance: nextInstance(current, tab) }]);
+    setActiveKey(key);
+  }, []);
+
   const openCollection = useCallback(
-    (connection: ConnectionInfo, db: string, collection: string, reopen?: { state?: TabState }) => {
-      const key = newTabKey(connection.id, db, collection);
-      setTabs((current) => [
-        ...current,
-        {
-          key,
-          connectionId: connection.id,
-          connectionName: connection.name,
-          db,
-          collection,
-          instance: nextInstance(current, { connectionId: connection.id, db, collection }),
-          ...(reopen ? { initial: reopen.state, deferred: true } : {}),
-        },
-      ]);
-      setActiveKey(key);
-    },
-    [],
+    (connection: ConnectionInfo, db: string, collection: string, reopen?: { state?: TabState }) =>
+      openTab({
+        connectionId: connection.id,
+        connectionName: connection.name,
+        db,
+        collection,
+        ...(reopen ? { initial: reopen.state, deferred: true } : {}),
+      }),
+    [openTab],
   );
 
   const closeTab = useCallback((key: string) => {
@@ -184,6 +192,7 @@ export function App() {
       ];
     }
     tabStates.current.delete(key);
+    tabCommands.current.delete(key);
     setTabs((current) => {
       const index = current.findIndex((t) => t.key === key);
       const next = current.filter((t) => t.key !== key);
@@ -205,6 +214,62 @@ export function App() {
     }
   }, [openCollection]);
 
+  // ---- Saved queries
+
+  const notify = useToast();
+
+  /** Saves a tab's query (by default the active tab's) to a file, through the Save dialog. */
+  const saveQuery = useCallback(async (tab = tabsRef.current.find((t) => t.key === activeKeyRef.current)) => {
+    if (!tab) {
+      notify({ kind: 'info', message: 'Open a collection and write its query first, then save it.' });
+      return;
+    }
+    try {
+      const command = tabCommands.current.get(tab.key) ?? '';
+      const result = await api.saveQuery({ db: tab.db, collection: tab.collection, command });
+      if (result.kind === 'saved') notify({ kind: 'success', message: `Saved query "${result.name}".` });
+    } catch (e) {
+      notify({ kind: 'error', message: errorMessage(e) });
+    }
+  }, [notify]);
+
+  /**
+   * Opens a saved query in a new tab, in Raw mode and not run. It uses the active tab's connection
+   * (or the only one), the database named in the file, and the collection named in the command.
+   */
+  const openSavedQuery = useCallback(
+    (query: SavedQuery) => {
+      const active = tabsRef.current.find((t) => t.key === activeKeyRef.current);
+      const known = connectionsRef.current;
+      const connection = active ? known.find((c) => c.id === active.connectionId) : known.length === 1 ? known[0] : undefined;
+      const fail = (message: string) => notify({ kind: 'error', message });
+      if (!connection) {
+        fail(known.length === 0 ? 'Add a connection first.' : 'Open a tab on the connection to run it on, then open the query.');
+        return;
+      }
+      const db = query.db ?? active?.db;
+      if (!db) {
+        fail(`${query.name} doesn't say which database it's for. Open a tab on that database first.`);
+        return;
+      }
+      const collection = commandCollection(query.command);
+      if (!collection) {
+        fail(`${query.name} doesn't start with db.<collection>…, so it can't open in a collection tab.`);
+        return;
+      }
+      openTab({
+        connectionId: connection.id,
+        connectionName: connection.name,
+        db,
+        collection,
+        initial: { ...defaultTabState(), mode: 'raw', raw: query.command, rawEdited: true },
+        deferred: true,
+        notice: `Opened ${query.name}.`,
+      });
+    },
+    [notify, openTab],
+  );
+
   useEffect(() => {
     const onMenu = (event: Event) => {
       if ((event as CustomEvent<string>).detail === 'reopen-tab') reopenClosedTab();
@@ -214,7 +279,11 @@ export function App() {
   }, [reopenClosedTab]);
 
   const closeConnectionTabs = useCallback((connectionId: string) => {
-    for (const t of tabsRef.current) if (t.connectionId === connectionId) tabStates.current.delete(t.key);
+    for (const t of tabsRef.current) {
+      if (t.connectionId !== connectionId) continue;
+      tabStates.current.delete(t.key);
+      tabCommands.current.delete(t.key);
+    }
     closedTabs.current = closedTabs.current.filter((t) => t.connectionId !== connectionId);
     setTabs((current) => {
       const next = current.filter((t) => t.connectionId !== connectionId);
@@ -229,7 +298,9 @@ export function App() {
 
   return (
     <div className="app-shell">
-      {desktopBridge && <TitleBar bridge={desktopBridge} />}
+      {desktopBridge && (
+        <TitleBar bridge={desktopBridge} onSaveQuery={() => void saveQuery()} onQueryOpened={openSavedQuery} />
+      )}
       <div className="layout" style={{ '--sidebar-width': `${Math.min(sidebarWidth.value, sidebarMax)}px` } as CSSProperties}>
         <Sidebar
           connections={connections}
@@ -284,7 +355,13 @@ export function App() {
               {/* Tabs stay mounted so switching keeps each tab's filters and results. */}
               {tabs.map((tab) => (
                 <TabErrorBoundary key={tab.key} hidden={tab.key !== activeKey} onClose={() => closeTab(tab.key)}>
-                  <CollectionTab tab={tab} active={tab.key === activeKey} onStateChange={onTabStateChange} />
+                  <CollectionTab
+                    tab={tab}
+                    active={tab.key === activeKey}
+                    onStateChange={onTabStateChange}
+                    // Saved queries need the desktop app's file dialogs.
+                    onSaveQuery={desktopBridge ? () => void saveQuery(tab) : undefined}
+                  />
                 </TabErrorBoundary>
               ))}
             </>

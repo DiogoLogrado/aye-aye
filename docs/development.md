@@ -56,6 +56,12 @@ You need the [GitHub CLI](https://cli.github.com/) (`gh`) and a GitHub token wit
    Remove-Item Env:GH_TOKEN
    ```
 
+   If the computer's saved GitHub login is a different account, use `scripts\release.ps1` instead. It asks for the token once, checks it belongs to the repository's owner, pushes `main` with it (skipping the saved login), and runs `npm run release`. `-CommitMessage "…"` commits all changes first:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -CommitMessage "feat: add export"
+   ```
+
 `npm run release` refuses to run unless you're on `main`, the working tree is clean, local `main` matches GitHub, the version hasn't been released yet, and `CHANGELOG.md` has an entry for it. It runs the tests and builds the installer. Then `scripts/publish-release.mjs` checks that `latest.yml` matches the installer and creates the `v<version>` release with `gh`. The release text is the changelog entry, and the release has three files: the installer, its `.blockmap` (for smaller, partial downloads) and `latest.yml` (the version and SHA-512 the app checks).
 
 The release is created as a draft, the files are uploaded, and only then is it published, so installed apps never see a release with missing files. If an upload fails, delete the leftover draft on GitHub and run `npm run release` again. `node --import tsx scripts/publish-release.mjs --dry-run` runs the checks on the files in `release/` without publishing.

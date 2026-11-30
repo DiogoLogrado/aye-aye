@@ -2,6 +2,12 @@
 
 Changes in each release, newest first. The installed app shows the entry for its new version after it updates, and each entry is the text of its GitHub release.
 
+## 0.6.0
+
+- **Export** above the results saves the current page, or every matching document (up to 50,000), as JSON or CSV. JSON comes in MongoDB Shell / Studio 3T style or mongoexport style. For CSV you pick the columns, the delimiter and the header row.
+- **Saved queries:** **Save query** next to **Run** saves the tab's query to a file. The new **Queries** menu in the title bar lists your last 5 queries, opens query files from anywhere, and opens the queries folder.
+- **Right-click a document** to edit, copy, copy its `_id` or delete it.
+
 ## 0.5.0
 
 - Your open tabs and their queries are kept when you close the app, and come back the next time you open it. Restored tabs wait for **Run**, so nothing touches a database until you click.

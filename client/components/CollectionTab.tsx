@@ -1,10 +1,11 @@
-import { Play, TriangleAlert, Zap } from 'lucide-react';
+import { Play, Save, TriangleAlert, Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, errorMessage, type FieldInfo, type FindResult, type Target } from '../api';
+import { api, errorMessage, type ExportQuery, type FieldInfo, type FindResult, type Target } from '../api';
 import type { TabInfo } from '../App';
 import { buildFindCommand, isBareFilter, isFindCommand, isWriteCommand } from '../commandText';
 import { buildFilter, type FilterRow } from '../queryBuilder';
 import { rowsFromState, type TabState } from '../workspace';
+import { ExportDialog } from './ExportDialog';
 import { useConfirm, useToast, useUndoAction } from './feedback';
 import { FilterBuilder, newRow } from './FilterBuilder';
 import { ResultsView, type CommandResult, type TotalCount } from './ResultsView';
@@ -43,11 +44,16 @@ const typesByPath = (fields: FieldInfo[]) => Object.fromEntries(fields.map((f) =
 interface Props {
   tab: TabInfo;
   active: boolean;
-  /** Reports the query as it changes, so it can be saved for the next start. */
-  onStateChange?: (key: string, state: TabState) => void;
+  /**
+   * Reports the query as it changes, so it can be saved for the next start; `command` is the full
+   * command it would run (the Raw text, or the Builder's query as a command), for Save query.
+   */
+  onStateChange?: (key: string, state: TabState, command: string) => void;
+  /** Saves this tab's query to a file. Absent where saving isn't available (outside the desktop app). */
+  onSaveQuery?: () => void;
 }
 
-export function CollectionTab({ tab, active, onStateChange }: Props) {
+export function CollectionTab({ tab, active, onStateChange, onSaveQuery }: Props) {
   // A restored (or reopened) tab starts from its saved query, and nothing runs until Run.
   const initial = tab.initial;
   const [mode, setMode] = useState<'builder' | 'raw'>(initial?.mode ?? 'builder');
@@ -73,6 +79,7 @@ export function CollectionTab({ tab, active, onStateChange }: Props) {
   const [commandResult, setCommandResult] = useState<CommandResult | null>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
   const [executing, setExecuting] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const confirm = useConfirm();
   const notify = useToast();
@@ -87,17 +94,22 @@ export function CollectionTab({ tab, active, onStateChange }: Props) {
   const builderCommand = (multiline: boolean) =>
     buildFindCommand(tab.collection, builderFilter, { field: sort.field, direction: sort.direction }, limit, multiline);
   const rawIsWrite = mode === 'raw' && isWriteCommand(raw);
+  const currentCommand = mode === 'raw' ? raw.trim() : builderCommand(true);
 
   useEffect(() => {
-    onStateChange?.(tab.key, {
-      mode,
-      rows: rows.map(({ join, field, op, value }) => ({ join, field, op, value })),
-      raw,
-      rawEdited: raw !== rawFromBuilder,
-      sortId,
-      limit,
-    });
-  }, [onStateChange, tab.key, mode, rows, raw, rawFromBuilder, sortId, limit]);
+    onStateChange?.(
+      tab.key,
+      {
+        mode,
+        rows: rows.map(({ join, field, op, value }) => ({ join, field, op, value })),
+        raw,
+        rawEdited: raw !== rawFromBuilder,
+        sortId,
+        limit,
+      },
+      currentCommand,
+    );
+  }, [onStateChange, tab.key, mode, rows, raw, rawFromBuilder, sortId, limit, currentCommand]);
 
   // Sample field names once so the builder can autocomplete them and infer value types.
   // Shared by the effect below and the first Run of a restored tab, so it's only requested once.
@@ -298,6 +310,12 @@ export function CollectionTab({ tab, active, onStateChange }: Props) {
   const run = () => (mode === 'builder' ? void runBuilder() : runRaw());
   const pageSize = result?.limit ?? (request?.query.kind === 'builder' ? request.query.limit : 20);
 
+  /** The query the results show, as the export endpoint takes it. */
+  const exportQuery = (query: Query): ExportQuery =>
+    query.kind === 'builder'
+      ? { filter: query.filter, sort: { field: sortById(query.sortId).field, direction: sortById(query.sortId).direction } }
+      : { command: query.command };
+
   return (
     <div className="collection-tab" hidden={!active}>
       <div className="breadcrumb">
@@ -367,6 +385,16 @@ export function CollectionTab({ tab, active, onStateChange }: Props) {
           )}
 
           <span className="spacer" />
+          {onSaveQuery && (
+            <button
+              className="btn"
+              onClick={onSaveQuery}
+              disabled={currentCommand === ''}
+              title="Save this query to a file. Saved queries are in the Queries menu at the top."
+            >
+              <Save /> Save query
+            </button>
+          )}
           {rawIsWrite ? (
             <button
               className="btn execute"
@@ -428,7 +456,7 @@ export function CollectionTab({ tab, active, onStateChange }: Props) {
       {request === null && !commandResult ? (
         <section className="results">
           <div className="not-run">
-            <p>Restored from your last session. Nothing has run yet.</p>
+            <p>{tab.notice ?? 'Restored from your last session.'} Nothing has run yet.</p>
             {rawIsWrite ? (
               <p>Press Execute above to preview this command.</p>
             ) : (
@@ -452,6 +480,18 @@ export function CollectionTab({ tab, active, onStateChange }: Props) {
           onClearCommandResult={() => setCommandResult(null)}
           total={total}
           onCount={() => request && countFor(request.query)}
+          onExport={() => setExporting(true)}
+        />
+      )}
+
+      {exporting && request && (
+        <ExportDialog
+          target={target}
+          query={exportQuery(request.query)}
+          page={{ skip: request.skip, limit: pageSize, shown: result?.docs.length ?? 0 }}
+          total={total}
+          fields={fields}
+          onClose={() => setExporting(false)}
         />
       )}
     </div>
