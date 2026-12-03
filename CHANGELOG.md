@@ -2,6 +2,12 @@
 
 Changes in each release, newest first. The installed app shows the entry for its new version after it updates, and each entry is the text of its GitHub release.
 
+## 0.6.1
+
+- **Later** on the "Update ready" message now installs the update the next time you open the app, instead of asking again on every start.
+- After **Restart now**, the app finishes closing before the update installs, and its window comes to the front when it reopens.
+- Updates are logged in the app's data folder, in `electron\logs\updater.log`.
+
 ## 0.6.0
 
 - **Export** above the results saves the current page, or every matching document (up to 50,000), as JSON or CSV. JSON comes in MongoDB Shell / Studio 3T style or mongoexport style. For CSV you pick the columns, the delimiter and the header row.

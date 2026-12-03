@@ -19,6 +19,7 @@ import {
 import { appDataDir } from '../server/config';
 import type { DesktopHooks, FileDialogOptions } from '../server/desktop';
 import type { RunningServer } from '../server/start';
+import { deferredUpdateToInstall } from './deferredUpdate';
 import { appShortcut, type AppShortcut } from './shortcuts';
 import type { Updater } from './updater';
 import { showWhatsNewOnce } from './whatsNew';
@@ -28,6 +29,8 @@ import { nextZoomLevel, type ZoomAction } from './zoom';
 const PREFERRED_PORT = 4318;
 /** `--smoke-test`: start hidden, check the page and API load, print the result, exit. */
 const SMOKE_TEST = process.argv.includes('--smoke-test');
+/** The installer passes `--updated` when it opens the app after installing an update. */
+const OPENED_BY_INSTALLER = process.argv.includes('--updated');
 
 const dataDir = appDataDir();
 // Chromium's own data (cache, localStorage) lives apart from connections metadata and backups.
@@ -39,8 +42,10 @@ let mainWindow: BrowserWindow | undefined;
 let updater: Updater | undefined;
 /** Origin of our server once it has started; until then the window only shows the splash file. */
 let appOrigin: string | undefined;
-/** Quitting: tabs are saved and the server is closing (see before-quit). */
+/** Quitting: tabs are saved and the server is closing (see shutDown). */
 let shuttingDown = false;
+let shutdown: Promise<void> | undefined;
+let shutdownDone = false;
 
 const clientDir = () => path.join(app.getAppPath(), 'dist', 'client');
 
@@ -358,7 +363,15 @@ async function createWindow(): Promise<BrowserWindow> {
   nativeTheme.on('updated', updateOverlay);
   win.on('closed', () => nativeTheme.off('updated', updateOverlay));
   win.once('ready-to-show', () => {
-    if (!SMOKE_TEST) win.show();
+    if (SMOKE_TEST) return;
+    win.show();
+    // Windows keeps a window opened by a background process (the installer) behind the others,
+    // where it looks like the app never reopened. Being on top for a moment brings it forward.
+    if (OPENED_BY_INSTALLER) {
+      win.setAlwaysOnTop(true);
+      win.focus();
+      win.setAlwaysOnTop(false);
+    }
   });
   // Closing: disappear at once, save the open tabs, then really close.
   let tabsSaved = false;
@@ -479,6 +492,15 @@ if (!app.requestSingleInstanceLock()) {
       mainWindow = win;
       const splashOk = SMOKE_TEST && (await checkSplash(win));
 
+      // An update postponed with "Later" installs now, while only the splash shows: no server and
+      // no database connection yet. The installer then opens the app again.
+      const userData = app.getPath('userData');
+      const postponed = app.isPackaged && !SMOKE_TEST ? deferredUpdateToInstall(userData, app.getVersion()) : undefined;
+      if (postponed) {
+        const { installDeferredUpdate } = await import('./updater');
+        if (await installDeferredUpdate(postponed, shutDown)) return;
+      }
+
       const { startServer } = await import('../server/start');
       server = await startServer({
         port: PREFERRED_PORT,
@@ -499,7 +521,11 @@ if (!app.requestSingleInstanceLock()) {
         // Only the installed app: running from source shares the data folder but not the version history.
         if (app.isPackaged) showWhatsNewOnce(win);
         const { startAutoUpdates } = await import('./updater');
-        updater = startAutoUpdates(() => mainWindow);
+        updater = startAutoUpdates(
+          () => mainWindow,
+          shutDown,
+          postponed && deferredUpdateToInstall(userData, app.getVersion()),
+        );
       }
     })
     .catch((error: unknown) => {
@@ -513,19 +539,28 @@ if (!app.requestSingleInstanceLock()) {
 
   // Close database connections cleanly before exiting.
   app.on('before-quit', (event) => {
-    const running = server;
-    if (!running || shuttingDown) return;
+    if (!server || shutdownDone) return;
     event.preventDefault();
+    if (!shuttingDown) void shutDown().finally(() => app.quit());
+  });
+}
+
+/**
+ * Quitting, or Restart now for an update: the window disappears at once, then the open tabs are
+ * saved and database connections closed (as fully as before) behind the scenes. Runs once.
+ */
+function shutDown(): Promise<void> {
+  shutdown ??= (async () => {
     shuttingDown = true;
-    // Exit, or Restart now for an update: the window disappears at once, then the open tabs are
-    // saved and database connections closed (as fully as before) behind the scenes.
     const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
     if (win) {
       rememberWindowState(win);
       win.hide();
+      await saveOpenTabs(win);
     }
-    void (win ? saveOpenTabs(win) : Promise.resolve())
-      .then(() => running.close())
-      .finally(() => app.quit());
+    await server?.close();
+  })().finally(() => {
+    shutdownDone = true;
   });
+  return shutdown;
 }

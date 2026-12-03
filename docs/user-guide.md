@@ -13,7 +13,9 @@ Uninstall from **Settings ▸ Apps**. Your saved connections and backups are kep
 The app checks for a new version when it starts and every few hours while it's open. A new version downloads in the background, with its progress on the taskbar icon. Then the app shows what's new and offers to restart:
 
 - **Restart now** closes the app, installs the update (a small progress window shows for a few seconds) and reopens the app with your tabs.
-- **Later** installs it the next time you close the app.
+- **Later** installs it the next time you open the app: the same progress window shows, then the app opens with your tabs. If the app can't reach GitHub then, it opens as usual and tries again the next time.
+
+The update log is in the app's data folder, under `electron\logs\updater.log`.
 
 If the app is minimized when the update is ready, its taskbar button flashes and the message appears when you open the window again.
 
